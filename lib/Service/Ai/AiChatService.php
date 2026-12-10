@@ -168,7 +168,9 @@ class AiChatService {
 						'role' => 'user',
 						'content' => "Tool results (JSON):\n"
 							. (string)json_encode($toolResults, JSON_UNESCAPED_SLASHES)
-							. "\n\nContinue and return the final JSON object. Do not call more tools unless absolutely necessary.",
+							. "\n\nIf any asset result has hasMore=true, call get_asset_content again with offset=nextOffset to continue. "
+							. 'You may request several pages in one round by issuing multiple get_asset_content calls with different offsets. '
+							. 'Otherwise return the final JSON object.',
 					];
 					continue;
 				}
@@ -313,6 +315,9 @@ Rules:
 - Do not include descendant chapters unless the user explicitly asks; use includeDescendants=true only in that case.
 - Tags are free-form. Any tag the user names is valid if it exists in the book. If it does not exist, list the available tags and ask which one to use. Never assume a specific tag name.
 - To gather assets across chapters and tags, call collect_assets with {chapterNumbers, chapterNames, chapterIds, tagNames, tagIds, includeDescendants, tagMode}. Use tagMode "any" unless the user requires assets with all listed tags.
+- Long assets are paginated. Call get_asset_content with {assetId, offset, limit} (character offsets). The result includes totalChars, returnedChars, hasMore, and nextOffset. To read a whole asset, call get_asset_content again with offset=nextOffset until hasMore is false. Never treat one page as the complete asset.
+- collect_assets returns only a preview of each asset (see truncated, contentOmitted, totalChars, nextOffset). Use get_asset_content to read the remaining content page by page before summarizing or rewriting a long asset.
+- A "[asset truncated ...]" or "[context truncated]" marker means content was cut off. Continue long assets with get_asset_content instead of assuming the visible text is complete.
 - For merge/glossary requests: collect the source assets, inspect the target chapter with list_assets, and ask whether to update an existing matching asset or create a new one. Curate and deduplicate the content; do not concatenate raw content. Include source chapter references in the generated Markdown.
 - A proposal is not applied until the user confirms it. Never say that a change has been made.
 - For create_asset use payload {chapterId, name, content, optional tagIds}.

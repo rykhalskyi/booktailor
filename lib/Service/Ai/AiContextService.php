@@ -107,7 +107,10 @@ class AiContextService {
 			$content = $this->assetService->getContent($userId, $asset->getId());
 			$truncated = mb_strlen($content) > self::MAX_ASSET_CHARS;
 			if ($truncated) {
-				$content = mb_substr($content, 0, self::MAX_ASSET_CHARS) . "\n\n[asset truncated]";
+				$content = mb_substr($content, 0, self::MAX_ASSET_CHARS)
+					. "\n\n[asset truncated at " . self::MAX_ASSET_CHARS . ' chars; '
+					. 'continue with get_asset_content assetId=' . $asset->getId()
+					. ' offset=' . self::MAX_ASSET_CHARS . ']';
 			}
 			$tagNames = array_map(static fn (array $tag): string => $tag['name'], $assetContext['tags'] ?? []);
 			$chapterReference = $chapterReferences[$chapter->getId()] ?? null;
