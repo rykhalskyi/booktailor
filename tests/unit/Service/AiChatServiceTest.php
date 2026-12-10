@@ -233,6 +233,28 @@ final class AiChatServiceTest extends TestCase {
 		$this->assertCount(1, $result['warnings']);
 	}
 
+	public function testToolCallsContinueUntilTheRoundCapAndThenWarn(): void {
+		$provider = new class implements AiProviderInterface {
+			public int $calls = 0;
+
+			public function complete(string $apiKey, string $model, array $messages, array $options = []): AiCompletion {
+				$this->calls++;
+
+				return new AiCompletion(
+					'{"reply":"","toolCalls":[{"name":"get_book","arguments":{}}],"proposals":[]}',
+					$model,
+					[],
+				);
+			}
+		};
+
+		$result = $this->service($provider)->chat('user', 1, 'Read the whole book');
+
+		$this->assertSame(9, $provider->calls);
+		$this->assertCount(1, $result['warnings']);
+		$this->assertStringContainsString('tool call limit', $result['message']);
+	}
+
 	public function testHistoryIsSentBeforeTheCurrentUserMessage(): void {
 		$provider = new class implements AiProviderInterface {
 			/** @var list<array{role: string, content: string}> */

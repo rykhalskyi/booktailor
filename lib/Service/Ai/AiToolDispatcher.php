@@ -337,7 +337,10 @@ class AiToolDispatcher {
 				$assetTotalChars = mb_strlen($fullContent);
 				$truncated = $assetTotalChars > self::MAX_ASSET_CHARS;
 				$content = $truncated
-					? mb_substr($fullContent, 0, self::MAX_ASSET_CHARS) . "\n\n[asset truncated]"
+					? mb_substr($fullContent, 0, self::MAX_ASSET_CHARS)
+						. "\n\n[asset truncated at " . self::MAX_ASSET_CHARS . ' chars; '
+						. 'continue with get_asset_content assetId=' . $asset->getId()
+						. ' offset=' . self::MAX_ASSET_CHARS . ']'
 					: $fullContent;
 				$omitted = false;
 				if ($totalChars + mb_strlen($content) > self::MAX_COLLECTED_CHARS) {

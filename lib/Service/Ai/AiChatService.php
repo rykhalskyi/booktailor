@@ -11,8 +11,9 @@ use OCA\BookTailor\Service\LlmProfileService;
 
 class AiChatService {
 	private const MAX_MESSAGE_CHARS = 8000;
-	private const MAX_TOOL_ROUNDS = 3;
+	private const MAX_TOOL_ROUNDS = 8;
 	private const MAX_TOOL_CALLS = 8;
+	private const MAX_ROUND_TOOL_RESULT_CHARS = 96000;
 	private const MAX_PROPOSALS = 5;
 	private const MAX_HISTORY_MESSAGES = 20;
 	private const MAX_HISTORY_CHARS = 20000;
@@ -110,7 +111,8 @@ class AiChatService {
 		$traceStart = self::nowNanoseconds();
 
 		try {
-			for ($round = 0; $round <= self::MAX_TOOL_ROUNDS; $round++) {
+			$round = 0;
+			while (true) {
 				$completion = $this->completeWithBudget($provider, $credentials['apiKey'], $model, $messages, $options);
 				$lastOutput = $completion->content;
 				$usage = $completion->usage;
@@ -150,17 +152,40 @@ class AiChatService {
 				$toolCalls = $this->normalizeToolCalls($parsed['toolCalls'] ?? []);
 				$rawProposals = $this->normalizeProposals($parsed['proposals'] ?? []);
 
-				if ($toolCalls !== [] && $round < self::MAX_TOOL_ROUNDS) {
+				if ($toolCalls !== [] && $round >= self::MAX_TOOL_ROUNDS) {
+					$warnings[] = 'The assistant reached the tool call limit before it finished reading. '
+						. 'Ask it to continue if the answer looks incomplete.';
+					if ($reply === '') {
+						$reply = 'I reached the tool call limit before I could finish reading the requested content. '
+							. 'Please ask me to continue.';
+					}
+				} elseif ($toolCalls !== []) {
 					$toolResults = [];
+					$roundChars = 0;
+					$budgetExceeded = false;
 					foreach ($toolCalls as $call) {
 						try {
-							$toolResults[] = [
-								'name' => $call['name'],
-								'result' => $this->toolDispatcher->read($userId, $bookId, $call['name'], $call['arguments'], $structureId),
-							];
+							$result = $this->toolDispatcher->read($userId, $bookId, $call['name'], $call['arguments'], $structureId);
 						} catch (ApiException $e) {
 							$toolResults[] = ['name' => $call['name'], 'error' => $e->getMessage()];
+							continue;
 						}
+
+						$encodedResult = (string)json_encode($result, JSON_UNESCAPED_SLASHES);
+						if ($roundChars + mb_strlen($encodedResult) > self::MAX_ROUND_TOOL_RESULT_CHARS) {
+							$budgetExceeded = true;
+							$toolResults[] = [
+								'name' => $call['name'],
+								'error' => 'Skipped to stay within the per-round tool-result budget. '
+									. 'Request fewer or smaller pages (lower limit) next round.',
+							];
+							continue;
+						}
+						$roundChars += mb_strlen($encodedResult);
+						$toolResults[] = ['name' => $call['name'], 'result' => $result];
+					}
+					if ($budgetExceeded) {
+						$warnings[] = 'Some tool results were skipped to stay within the context budget.';
 					}
 
 					$messages[] = ['role' => 'assistant', 'content' => $completion->content];
@@ -172,6 +197,7 @@ class AiChatService {
 							. 'You may request several pages in one round by issuing multiple get_asset_content calls with different offsets. '
 							. 'Otherwise return the final JSON object.',
 					];
+					$round++;
 					continue;
 				}
 
@@ -317,7 +343,7 @@ Rules:
 - To gather assets across chapters and tags, call collect_assets with {chapterNumbers, chapterNames, chapterIds, tagNames, tagIds, includeDescendants, tagMode}. Use tagMode "any" unless the user requires assets with all listed tags.
 - Long assets are paginated. Call get_asset_content with {assetId, offset, limit} (character offsets). The result includes totalChars, returnedChars, hasMore, and nextOffset. To read a whole asset, call get_asset_content again with offset=nextOffset until hasMore is false. Never treat one page as the complete asset.
 - collect_assets returns only a preview of each asset (see truncated, contentOmitted, totalChars, nextOffset). Use get_asset_content to read the remaining content page by page before summarizing or rewriting a long asset.
-- A "[asset truncated ...]" or "[context truncated]" marker means content was cut off. Continue long assets with get_asset_content instead of assuming the visible text is complete.
+- A "[asset truncated ...]" or "[context truncated ...]" marker means content was cut off; when the marker includes an assetId and offset, continue from there. Use get_asset_content (offset/limit) rather than assuming the visible text is complete.
 - For merge/glossary requests: collect the source assets, inspect the target chapter with list_assets, and ask whether to update an existing matching asset or create a new one. Curate and deduplicate the content; do not concatenate raw content. Include source chapter references in the generated Markdown.
 - A proposal is not applied until the user confirms it. Never say that a change has been made.
 - For create_asset use payload {chapterId, name, content, optional tagIds}.

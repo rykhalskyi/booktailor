@@ -113,6 +113,23 @@ final class AiToolDispatcherTest extends TestCase {
 		$this->assertNull($result['nextOffset']);
 	}
 
+	public function testCollectAssetsMarksTruncatedContentWithRecoveryHint(): void {
+		$content = str_repeat('x', 13000);
+		$assetId = $this->assets->createWithContent($this->userId, $this->chapterId, 'Huge', $content)['asset']->getId();
+
+		$result = $this->tools->read($this->userId, $this->bookId, 'collect_assets', ['chapterIds' => [$this->chapterId]]);
+
+		$byId = [];
+		foreach ($result['assets'] as $asset) {
+			$byId[$asset['id']] = $asset;
+		}
+		$this->assertArrayHasKey($assetId, $byId);
+		$this->assertTrue($byId[$assetId]['truncated']);
+		$this->assertSame(13000, $byId[$assetId]['totalChars']);
+		$this->assertSame(12000, $byId[$assetId]['nextOffset']);
+		$this->assertStringContainsString('continue with get_asset_content assetId=' . $assetId, $byId[$assetId]['content']);
+	}
+
 	public function testCrossBookAssetReadIsRejected(): void {
 		$this->expectException(NotFoundException::class);
 		$this->tools->read($this->userId, $this->bookId, 'get_asset_content', ['assetId' => $this->otherAssetId]);

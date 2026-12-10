@@ -128,8 +128,11 @@ class AiContextService {
 		$parts[] = implode("\n\n", $assetSection);
 
 		$text = trim(implode("\n", $parts));
-		if (mb_strlen($text) > $maxChars) {
-			$text = mb_substr($text, 0, $maxChars) . "\n\n[context truncated]";
+		$totalChars = mb_strlen($text);
+		if ($totalChars > $maxChars) {
+			$text = mb_substr($text, 0, $maxChars)
+				. "\n\n[context truncated at " . $maxChars . ' of ' . $totalChars . ' chars; some assets or chapters are incomplete. '
+				. 'Use list_chapters, list_assets, and get_asset_content (offset/limit) to fetch the rest.]';
 		}
 
 		return [
