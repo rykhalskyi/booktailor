@@ -107,7 +107,10 @@ class AiContextService {
 			$content = $this->assetService->getContent($userId, $asset->getId());
 			$truncated = mb_strlen($content) > self::MAX_ASSET_CHARS;
 			if ($truncated) {
-				$content = mb_substr($content, 0, self::MAX_ASSET_CHARS) . "\n\n[asset truncated]";
+				$content = mb_substr($content, 0, self::MAX_ASSET_CHARS)
+					. "\n\n[asset truncated at " . self::MAX_ASSET_CHARS . ' chars; '
+					. 'continue with get_asset_content assetId=' . $asset->getId()
+					. ' offset=' . self::MAX_ASSET_CHARS . ']';
 			}
 			$tagNames = array_map(static fn (array $tag): string => $tag['name'], $assetContext['tags'] ?? []);
 			$chapterReference = $chapterReferences[$chapter->getId()] ?? null;
@@ -125,8 +128,11 @@ class AiContextService {
 		$parts[] = implode("\n\n", $assetSection);
 
 		$text = trim(implode("\n", $parts));
-		if (mb_strlen($text) > $maxChars) {
-			$text = mb_substr($text, 0, $maxChars) . "\n\n[context truncated]";
+		$totalChars = mb_strlen($text);
+		if ($totalChars > $maxChars) {
+			$text = mb_substr($text, 0, $maxChars)
+				. "\n\n[context truncated at " . $maxChars . ' of ' . $totalChars . ' chars; some assets or chapters are incomplete. '
+				. 'Use list_chapters, list_assets, and get_asset_content (offset/limit) to fetch the rest.]';
 		}
 
 		return [

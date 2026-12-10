@@ -77,6 +77,57 @@ final class AiToolDispatcherTest extends TestCase {
 		$result = $this->tools->read($this->userId, $this->bookId, 'get_asset_content', ['assetId' => $this->assetId]);
 
 		$this->assertSame('Hello tool', $result['content']);
+		$this->assertSame(10, $result['totalChars']);
+		$this->assertFalse($result['hasMore']);
+		$this->assertNull($result['nextOffset']);
+	}
+
+	public function testAssetContentIsPaginated(): void {
+		$content = str_repeat('abcdefghij', 5);
+		$assetId = $this->assets->createWithContent($this->userId, $this->chapterId, 'Long', $content)['asset']->getId();
+
+		$first = $this->tools->read($this->userId, $this->bookId, 'get_asset_content', ['assetId' => $assetId, 'offset' => 0, 'limit' => 20]);
+		$this->assertSame(substr($content, 0, 20), $first['content']);
+		$this->assertSame(50, $first['totalChars']);
+		$this->assertSame(20, $first['returnedChars']);
+		$this->assertTrue($first['hasMore']);
+		$this->assertSame(20, $first['nextOffset']);
+
+		$second = $this->tools->read($this->userId, $this->bookId, 'get_asset_content', ['assetId' => $assetId, 'offset' => $first['nextOffset'], 'limit' => 20]);
+		$this->assertSame(substr($content, 20, 20), $second['content']);
+		$this->assertTrue($second['hasMore']);
+		$this->assertSame(40, $second['nextOffset']);
+
+		$third = $this->tools->read($this->userId, $this->bookId, 'get_asset_content', ['assetId' => $assetId, 'offset' => $second['nextOffset'], 'limit' => 20]);
+		$this->assertSame(substr($content, 40), $third['content']);
+		$this->assertFalse($third['hasMore']);
+		$this->assertNull($third['nextOffset']);
+	}
+
+	public function testAssetContentOffsetPastEndReturnsEmptyPage(): void {
+		$result = $this->tools->read($this->userId, $this->bookId, 'get_asset_content', ['assetId' => $this->assetId, 'offset' => 999]);
+
+		$this->assertSame('', $result['content']);
+		$this->assertSame(10, $result['totalChars']);
+		$this->assertFalse($result['hasMore']);
+		$this->assertNull($result['nextOffset']);
+	}
+
+	public function testCollectAssetsMarksTruncatedContentWithRecoveryHint(): void {
+		$content = str_repeat('x', 13000);
+		$assetId = $this->assets->createWithContent($this->userId, $this->chapterId, 'Huge', $content)['asset']->getId();
+
+		$result = $this->tools->read($this->userId, $this->bookId, 'collect_assets', ['chapterIds' => [$this->chapterId]]);
+
+		$byId = [];
+		foreach ($result['assets'] as $asset) {
+			$byId[$asset['id']] = $asset;
+		}
+		$this->assertArrayHasKey($assetId, $byId);
+		$this->assertTrue($byId[$assetId]['truncated']);
+		$this->assertSame(13000, $byId[$assetId]['totalChars']);
+		$this->assertSame(12000, $byId[$assetId]['nextOffset']);
+		$this->assertStringContainsString('continue with get_asset_content assetId=' . $assetId, $byId[$assetId]['content']);
 	}
 
 	public function testCrossBookAssetReadIsRejected(): void {

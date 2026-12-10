@@ -28,6 +28,8 @@ class AiToolDispatcher {
 
 	private const MAX_ASSET_CHARS = 12000;
 	private const MAX_COLLECTED_CHARS = 48000;
+	private const DEFAULT_PAGE_CHARS = 12000;
+	private const MAX_PAGE_CHARS = 20000;
 
 	/** @psalm-suppress PossiblyUnusedMethod */
 	public function __construct(
@@ -170,10 +172,26 @@ class AiToolDispatcher {
 		}
 
 		$content = $this->assetService->getContent($userId, $assetId);
-		$truncated = mb_strlen($content) > self::MAX_ASSET_CHARS;
-		if ($truncated) {
-			$content = mb_substr($content, 0, self::MAX_ASSET_CHARS) . "\n\n[asset truncated]";
+		$totalChars = mb_strlen($content);
+
+		$offset = $this->intArgument($arguments['offset'] ?? 0, 0);
+		if ($offset < 0) {
+			$offset = 0;
 		}
+		if ($offset > $totalChars) {
+			$offset = $totalChars;
+		}
+
+		$limit = $this->intArgument($arguments['limit'] ?? self::DEFAULT_PAGE_CHARS, self::DEFAULT_PAGE_CHARS);
+		if ($limit <= 0) {
+			$limit = self::DEFAULT_PAGE_CHARS;
+		}
+		$limit = min($limit, self::MAX_PAGE_CHARS);
+
+		$page = $totalChars === 0 ? '' : mb_substr($content, $offset, $limit);
+		$returnedChars = mb_strlen($page);
+		$nextOffset = $offset + $returnedChars;
+		$hasMore = $nextOffset < $totalChars;
 
 		$reference = $this->chapterInfo($userId, $bookId, $structureId, $context['chapter']->getId());
 
@@ -184,8 +202,13 @@ class AiToolDispatcher {
 			'chapterPath' => $reference['path'] ?? $context['chapter']->getName(),
 			'name' => $context['asset']->getName(),
 			'tags' => $this->serializeTags($context['tags']),
-			'content' => $content,
-			'truncated' => $truncated,
+			'content' => $page,
+			'offset' => $offset,
+			'limit' => $limit,
+			'returnedChars' => $returnedChars,
+			'totalChars' => $totalChars,
+			'nextOffset' => $hasMore ? $nextOffset : null,
+			'hasMore' => $hasMore,
 		];
 	}
 
@@ -310,17 +333,28 @@ class AiToolDispatcher {
 					}
 				}
 
-				$content = $this->assetService->getContent($userId, $asset->getId());
-				$truncated = mb_strlen($content) > self::MAX_ASSET_CHARS;
-				if ($truncated) {
-					$content = mb_substr($content, 0, self::MAX_ASSET_CHARS) . "\n\n[asset truncated]";
-				}
+				$fullContent = $this->assetService->getContent($userId, $asset->getId());
+				$assetTotalChars = mb_strlen($fullContent);
+				$truncated = $assetTotalChars > self::MAX_ASSET_CHARS;
+				$content = $truncated
+					? mb_substr($fullContent, 0, self::MAX_ASSET_CHARS)
+						. "\n\n[asset truncated at " . self::MAX_ASSET_CHARS . ' chars; '
+						. 'continue with get_asset_content assetId=' . $asset->getId()
+						. ' offset=' . self::MAX_ASSET_CHARS . ']'
+					: $fullContent;
 				$omitted = false;
 				if ($totalChars + mb_strlen($content) > self::MAX_COLLECTED_CHARS) {
 					$content = '';
 					$omitted = true;
 				} else {
 					$totalChars += mb_strlen($content);
+				}
+
+				$nextOffset = null;
+				if ($omitted) {
+					$nextOffset = 0;
+				} elseif ($truncated) {
+					$nextOffset = self::MAX_ASSET_CHARS;
 				}
 
 				$assets[] = [
@@ -333,6 +367,8 @@ class AiToolDispatcher {
 					'content' => $content,
 					'truncated' => $truncated,
 					'contentOmitted' => $omitted,
+					'totalChars' => $assetTotalChars,
+					'nextOffset' => $nextOffset,
 				];
 			}
 		}
@@ -474,6 +510,23 @@ class AiToolDispatcher {
 		}
 
 		return $result;
+	}
+
+	private function intArgument(mixed $value, int $default): int {
+		if (is_int($value)) {
+			return $value;
+		}
+		if (is_float($value)) {
+			return (int)$value;
+		}
+		if (is_string($value) && trim($value) !== '') {
+			$parsed = filter_var($value, FILTER_VALIDATE_INT);
+			if ($parsed !== false) {
+				return (int)$parsed;
+			}
+		}
+
+		return $default;
 	}
 
 	private function boolValue(mixed $value): bool {
